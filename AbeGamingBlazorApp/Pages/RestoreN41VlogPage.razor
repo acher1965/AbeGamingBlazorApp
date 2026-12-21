@@ -1,0 +1,219 @@
+@page "/restoren41vlog"
+@using AbeGamingBlazorApp.VassalLogs
+@inject IJSRuntime JS
+
+<PageTitle>Restore N41 vlog corrupted by Vassal 3.8</PageTitle>
+
+<h1 class="h3 mb-3">North Africa '41 - Restore a vlog corrupted by Vassal 3.8</h1>
+
+<p>
+    Vassal 3.8 sometimes records a stack of units on map <code>null</code> instead of <code>Main Map</code>:
+    when the log is opened again, those units are no longer shown. This tool puts such stacks back on the
+    <code>Main Map</code> and saves the result as a new file, "<i>name</i> fixed.vlog".
+    The original file is never changed, and it never leaves your device: everything happens in your browser.
+</p>
+
+<div class="d-flex flex-wrap gap-2 mb-3">
+    @if (useFilePickers)
+    {
+        <button id="vlogChoose" class="btn btn-primary" disabled="@isBusy" @onclick="ChooseWithFilePicker">📂 Choose .vlog</button>
+    }
+    else
+    {
+        <label id="vlogChoose" class="btn btn-primary mb-0 @(isBusy ? "disabled" : null)" for="vlogInput">📂 Choose .vlog</label>
+        <InputFile id="vlogInput" class="d-none" accept=".vlog" OnChange="ChooseWithInput" disabled="@isBusy" />
+    }
+    <button id="vlogFix" class="btn btn-success" disabled="@(isBusy || result?.FixedFile is null)" @onclick="SaveFixedFile">
+        🛠️ Fix and save
+    </button>
+</div>
+
+@if (selectedFileName is not null)
+{
+    <p class="mb-2">Selected file: <strong id="vlogSelected">@selectedFileName</strong></p>
+}
+
+@if (isBusy)
+{
+    <p class="text-muted"><em>Working...</em></p>
+}
+
+@if (result is not null && result.FixedFile is null)
+{
+    <div id="vlogNothingToFix" class="alert alert-info py-2">
+        No stack in this log is on map <code>null</code>: there is nothing to fix.
+    </div>
+}
+else if (result is not null)
+{
+    <div id="vlogFound" class="alert alert-primary py-2">
+        Found <strong>@result.RepairedStacks</strong> @(result.RepairedStacks == 1 ? "stack" : "stacks") on map
+        <code>null</code>; they will be restored to <code>Main Map</code>.
+        Press <strong>Fix and save</strong> to create <strong>@FixedFileName</strong>.
+    </div>
+    @if (result.ZeroCoordinateStacks > 0)
+    {
+        <div id="vlogZeroWarning" class="alert alert-warning py-2">
+            ⚠️ @result.ZeroCoordinateStacks of these stacks @(result.ZeroCoordinateStacks == 1 ? "has" : "have")
+            also lost @(result.ZeroCoordinateStacks == 1 ? "its" : "their") position and will show in the top-left corner of the map.
+            This tool cannot tell which hex they belong to: move them back by hand in Vassal.
+        </div>
+    }
+}
+
+@if (statusMessage is not null)
+{
+    <div id="vlogStatus" class="alert alert-success py-2">@statusMessage</div>
+}
+
+@if (errorMessage is not null)
+{
+    <div id="vlogError" class="alert alert-danger py-2">@errorMessage</div>
+}
+
+@if (!useFilePickers)
+{
+    <p class="small text-muted">
+        This browser cannot save next to the original file, so the fixed log is downloaded
+        to your browser's download folder. Chrome and Edge on a computer can save it in the same folder.
+    </p>
+}
+
+@code {
+    private bool useFilePickers;
+    private bool isBusy;
+    private string? selectedFileName;
+    private N41VlogRepairResult? result;
+    private string? statusMessage;
+    private string? errorMessage;
+
+    private string FixedFileName => N41VlogRepair.FixedFileName(selectedFileName ?? "log.vlog");
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && await JS.InvokeAsync<bool>("abegamingVlog.canUseFilePickers"))
+        {
+            useFilePickers = true;
+            StateHasChanged();
+        }
+    }
+
+    private async Task ChooseWithFilePicker()
+    {
+        PickedFile? picked;
+        try
+        {
+            picked = await JS.InvokeAsync<PickedFile?>("abegamingVlog.pickFile");
+        }
+        catch (JSException ex)
+        {
+            ShowError($"The file could not be opened: {ex.Message}");
+            return;
+        }
+
+        if (picked is null)
+        {
+            return;
+        }
+
+        await Analyze(picked.Name, picked.Size, () => JS.InvokeAsync<byte[]>("abegamingVlog.readPickedFile").AsTask());
+    }
+
+    private async Task ChooseWithInput(InputFileChangeEventArgs e)
+    {
+        IBrowserFile file = e.File;
+        await Analyze(file.Name, file.Size, async () =>
+        {
+            await using Stream stream = file.OpenReadStream(N41VlogRepair.MaxInputBytes);
+            using MemoryStream copy = new();
+            await stream.CopyToAsync(copy);
+            return copy.ToArray();
+        });
+    }
+
+    private async Task Analyze(string fileName, long size, Func<Task<byte[]>> readFile)
+    {
+        selectedFileName = fileName;
+        result = null;
+        statusMessage = null;
+        errorMessage = null;
+
+        if (size > N41VlogRepair.MaxInputBytes)
+        {
+            ShowError($"The file is larger than {N41VlogRepair.MaxInputBytes / (1024 * 1024)} MB, too large for a Vassal log.");
+            return;
+        }
+
+        isBusy = true;
+        StateHasChanged();
+        // Let the "Working..." message render before the CPU-bound repair runs.
+        await Task.Delay(1);
+
+        try
+        {
+            byte[] bytes = await readFile();
+            result = N41VlogRepair.Repair(bytes);
+        }
+        catch (N41VlogRepairException ex)
+        {
+            ShowError(ex.Message);
+        }
+        catch (Exception ex) when (ex is IOException or JSException or InvalidOperationException)
+        {
+            ShowError($"The file could not be read: {ex.Message}");
+        }
+        finally
+        {
+            isBusy = false;
+        }
+    }
+
+    private async Task SaveFixedFile()
+    {
+        if (result?.FixedFile is null)
+        {
+            return;
+        }
+
+        statusMessage = null;
+        errorMessage = null;
+        try
+        {
+            if (useFilePickers)
+            {
+                SaveOutcome outcome = await JS.InvokeAsync<SaveOutcome>("abegamingVlog.saveWithPicker", FixedFileName, result.FixedFile);
+                switch (outcome.Status)
+                {
+                    case "saved":
+                        statusMessage = $"Saved as {outcome.Name}. Open it in Vassal to check the restored units.";
+                        break;
+                    case "same-file":
+                        ShowError("That is the original file: it was not overwritten. Press Fix and save again and choose another name.");
+                        break;
+                    default:
+                        statusMessage = "Save cancelled: nothing was written.";
+                        break;
+                }
+            }
+            else
+            {
+                await JS.InvokeVoidAsync("abegamingVlog.download", FixedFileName, result.FixedFile);
+                statusMessage = $"Downloaded as {FixedFileName}. Move it next to the original if you like, then open it in Vassal.";
+            }
+        }
+        catch (JSException ex)
+        {
+            ShowError($"The fixed file could not be saved: {ex.Message}");
+        }
+    }
+
+    private void ShowError(string message)
+    {
+        statusMessage = null;
+        errorMessage = message;
+    }
+
+    private sealed record PickedFile(string Name, long Size);
+
+    private sealed record SaveOutcome(string Status, string? Name);
+}

@@ -62,6 +62,22 @@ The Siege calculator (rule 12) handles:
 - Multi-round Sieges within one Impulse, Overrun, and the "besiegers eliminated" edge case
 - Exact statistics (no Monte Carlo needed - the Siege's state space is small and strictly bounded)
 
+### North Africa '41 Vassal Log Repair
+Vassal 3.8 sometimes records a stack of units on map `null` instead of `Main Map`, so the stack
+disappears when the log is opened again. The "Fix N41 vlog" page (`/restoren41vlog`) repairs
+North Africa '41 `.vlog` files:
+- Every `/stack/null;` is changed to `/stack/Main Map;`; nothing else in the log is touched
+- The result is saved as `<name> fixed.vlog`: with Chrome or Edge on a computer, a Save As dialog
+  opens in the original's folder; other browsers download it. The original file is never changed
+- Stacks that were also recorded at (0,0) are restored to the map's top-left corner, with a warning:
+  the log does not say which hex they belong to, so they must be moved back by hand
+- Only logs written by Vassal 3.7 or later (XZ-compressed) for the "North Africa 41" module are accepted
+- Processing happens entirely in the browser; the file is not uploaded anywhere
+
+The code is in `AbeGamingBlazorApp/VassalLogs/` (it is a file utility, not game rules). It reads
+and writes XZ entirely in managed code (SharpCompress and Lzma.Net), so logs remain compressed and
+the fixed file should be close to the original size.
+
 ## Technology Stack
 
 - **Framework:** Blazor WebAssembly (.NET 10)
@@ -134,10 +150,12 @@ AbeGamingBlazorApp.slnx
 │   │   ├── TnwBattlePage.razor          # The Napoleonic Wars: Land Battle calculator
 │   │   ├── TnwNavalPage.razor           # The Napoleonic Wars: Naval Battle calculator
 │   │   ├── TnwSiegePage.razor           # The Napoleonic Wars: Siege calculator
+│   │   ├── RestoreN41VlogPage.razor     # North Africa '41: repair a .vlog corrupted by Vassal 3.8
 │   │   ├── About.razor, Contact.razor   # Info pages
 │   │   ├── Install.razor                # PWA install instructions
 │   │   └── ChangeList.razor             # Git commit history
 │   ├── Layout/                          # App layout and navigation menu
+│   ├── VassalLogs/                      # Vassal .vlog repair (N41VlogRepair)
 │   └── wwwroot/                         # Static assets, service worker, manifest
 ├── AbeGaming.GameLogic.Tests/           # xUnit tests for the rules engine
 ├── AbeGaming.BlazorApp.Component.Tests/ # bUnit component tests
